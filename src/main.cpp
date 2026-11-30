@@ -346,12 +346,12 @@ void setup()
     safecastPublisher.begin();
     portalService.setOtaStartCallback([&]()
     {
-        StallRecorder::setPolling(false, appConfig.readIntervalMs, WiFi.status() == WL_CONNECTED);
+        StallRecorder::setPolling(false, appConfig.readIntervalMs, portalService.networkConnected());
         OtaUpdateService::EnterUpdateMode(device_manager, usb, mqttPublisher, openSenseMapPublisher,
                                         gmcMapPublisher, radmonPublisher, safecastPublisher, updateInProgress);
     });
-    timeSync.loop(WiFi.status() == WL_CONNECTED);
-    peripheralStarter.startIfNeeded(WiFi.status() == WL_CONNECTED, timeSync.synced(), kSupportedUsbVidPid);
+    timeSync.loop(portalService.networkConnected());
+    peripheralStarter.startIfNeeded(portalService.networkConnected(), timeSync.synced(), kSupportedUsbVidPid);
     mqttPublisher.setPublishCallback([&](bool success)
                                      {
         if (success)
@@ -365,15 +365,18 @@ void setup()
             mqttError = false;
         } });
 
-    WiFi.mode(WIFI_STA);
-    WiFi.setHostname(appConfig.deviceName.c_str());
+    if (!portalService.usingEthernet())
+    {
+        WiFi.mode(WIFI_STA);
+        WiFi.setHostname(appConfig.deviceName.c_str());
+    }
 
     if (!portalService.connect(false))
     {
         DBG.println("Auto-connect or portal timed out; starting configuration portal.");
         portalService.connect(true);
     }
-    timeSync.loop(WiFi.status() == WL_CONNECTED);
+    timeSync.loop(portalService.networkConnected());
     mqttPublisher.updateConfig();
     openSenseMapPublisher.updateConfig();
     gmcMapPublisher.updateConfig();
@@ -399,15 +402,15 @@ void loop()
     StallRecorder::enter(StallStage::Update);
     radProUpdater.poll();
     bool detectorUpdating = radProUpdater.ownsUsb();
-    const bool wifiConnected = WiFi.status() == WL_CONNECTED;
+    const bool networkConnected = portalService.networkConnected();
     StallRecorder::setPolling(isRunning && !updateInProgress && !detectorUpdating,
-                              appConfig.readIntervalMs, wifiConnected);
+                              appConfig.readIntervalMs, networkConnected);
     if (updateInProgress || detectorUpdating)
         usbRecoveryWatchdog.reset();
     StallRecorder::enter(StallStage::TimeSync);
-    timeSync.loop(wifiConnected);
+    timeSync.loop(networkConnected);
     StallRecorder::enter(StallStage::UsbStart);
-    peripheralStarter.startIfNeeded(wifiConnected, timeSync.synced(), kSupportedUsbVidPid);
+    peripheralStarter.startIfNeeded(networkConnected, timeSync.synced(), kSupportedUsbVidPid);
 
     static bool wasDetectorUpdating = false;
     if (detectorUpdating && !wasDetectorUpdating)
@@ -484,7 +487,7 @@ void loop()
 
         if (!updateInProgress && !detectorUpdating &&
             peripheralStarter.started() &&
-            wifiConnected &&
+            networkConnected &&
             UsbRecoveryPolicy::shouldRestart(now,
                                              usbDisconnectedSinceMs,
                                              lastUsbRestartAttemptMs,
